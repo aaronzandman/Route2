@@ -673,7 +673,8 @@ details.settings summary{cursor:pointer;font:700 18px var(--sign);padding:8px 0}
       <div id="impBox"><h2>Import calls</h2>
     <textarea id="callsInput" placeholder="Paste service call rows from SAP, or paste dispatch text messages"></textarea>
     <div class="row">
-      <button class="primary" id="sapMobileBtn">📲 Open SAP &amp; import</button>
+      <button class="primary" id="sapCompanionBtn">📲 Pull with Companion</button>
+      <button id="sapMobileBtn">📲 Open SAP &amp; import</button>
       <button id="pasteSapBtn">📋 Paste from SAP</button>
       <button id="loadBtn">Load calls</button>
       <button id="clearBtn">Clear</button>
@@ -842,12 +843,13 @@ const ERRLOG=[];
   window.addEventListener("unhandledrejection",e=>add("Promise: "+((e.reason&&e.reason.message)||e.reason)));
 })();
 // ---------- version ----------
-const APP_VERSION = "4.42";
+const APP_VERSION = "4.43";
 const FEEDBACK_TO = "Aaron.zandman@publix.com";
 const GC_CODE = "";   // GoatCounter site code for anonymous usage counts (blank = nothing is sent)
 const REPO_URL = "https://github.com/AaronZandman/Route2";
 const SITE_URL = "https://aaronzandman.github.io/Route2/";
 const CHANGELOG = [
+  ["4.43", "New “📲 Pull with Companion” button on Import calls: one tap opens the Companion app's SAP import, which signs in, walks to your team call list on its own, reads every call (even the ones inside SAP's app frame) and sends them straight back here — no copy-paste. Needs the Companion app installed. The older “Open SAP & import” copy-paste flow stays as a fallback."],
   ["4.42", "New “📲 Send to Next Stop app” button on your route: hands the whole stop list (in order, with addresses) to the companion Next Stop Android app, where you tap a stop to start driving to it. Install the Next Stop app to use it."],
   ["4.41", "The “Sort” menu over your store list now has Nearest first (shortest drive) and Least driving time — the same drive ordering as the route, right where you pick how the list is sorted."],
   ["4.40", "New Stop order option: “Least driving time (approx.)”. Alongside shortest distance, the planner can order stops to cut estimated driving time — it weights each leg by road type (short hops = slow streets, long hops = highway) so it favours fast highway runs. Still 100% on your device; it’s an estimate with no live traffic."],
@@ -2771,6 +2773,14 @@ $("sapMobileBtn").onclick=()=>{
   // Open SAP in a window this page controls, so it can be closed automatically once the import is done.
   try{ sapWin=window.open(MONITOR_URL,"sapImport"); }catch(_){ sapWin=null; }
   if(!sapWin){ const href=MONITOR_HREF(); if(useEdgeLinks()) location.href=href; else window.open(href,"_blank","noopener"); }   // popup blocked → fall back
+};
+// "Pull with Companion": hand off to the Companion app's SAP import, which pulls your calls and sends them back here.
+$("sapCompanionBtn").onclick=()=>{
+  const m=$("importMsg"); m.className="msg";
+  m.textContent="Opening Companion's SAP import… pull your calls there and they'll come straight back here. (Needs the Companion app installed on this phone.)";
+  armSap();
+  try{ location.href="intent://sap-import#Intent;scheme=companion;package=com.aaronzandman.companion;S.browser_fallback_url="+encodeURIComponent("https://github.com/AaronZandman/Companion/releases/latest")+";end"; }
+  catch(_){ m.className="msg err"; m.textContent="Couldn't open Companion. Install the Companion app, then try again."; }
 };
 $("sapReturnBtn").onclick=()=>importFromClipboard(true);
 
