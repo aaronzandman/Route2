@@ -843,12 +843,13 @@ const ERRLOG=[];
   window.addEventListener("unhandledrejection",e=>add("Promise: "+((e.reason&&e.reason.message)||e.reason)));
 })();
 // ---------- version ----------
-const APP_VERSION = "4.43";
+const APP_VERSION = "4.44";
 const FEEDBACK_TO = "Aaron.zandman@publix.com";
 const GC_CODE = "";   // GoatCounter site code for anonymous usage counts (blank = nothing is sent)
 const REPO_URL = "https://github.com/AaronZandman/Route2";
 const SITE_URL = "https://aaronzandman.github.io/Route2/";
 const CHANGELOG = [
+  ["4.44", "Updated for SAP's new report layout (the one without the “MaintActivType” column). Pasted calls are now read by matching each column to its header name, so the new layout, the old one, and a report with the columns in a different order all import correctly — with or without the header row."],
   ["4.43", "New “📲 Pull with Companion” button on Import calls: one tap opens the Companion app's SAP import, which signs in, walks to your team call list on its own, reads every call (even the ones inside SAP's app frame) and sends them straight back here — no copy-paste. Needs the Companion app installed. The older “Open SAP & import” copy-paste flow stays as a fallback."],
   ["4.42", "New “📲 Send to Next Stop app” button on your route: hands the whole stop list (in order, with addresses) to the companion Next Stop Android app, where you tap a stop to start driving to it. Install the Next Stop app to use it."],
   ["4.41", "The “Sort” menu over your store list now has Nearest first (shortest drive) and Least driving time — the same drive ordering as the route, right where you pick how the list is sorted."],
@@ -1033,7 +1034,21 @@ const DEFAULT_STORES = `Store #	Shopping Center	Address	City	State	Zip	Phone	Lat
 const DEFAULT_COORDS = ``;
 // ===EDITION-END===
 
-const COLS = ["Order Type","MaintActivType","Basic fin. date","Earliest finish","Priority","Customer","Personnel No.","Activity","Serial Number","Order","Description","Oper.WorkCenter","User status","Material","Location"];
+const COLS = ["Order Type","Basic fin. date","Earliest finish","Priority","Customer","Personnel No.","Activity","Serial Number","Order","Description","Oper.WorkCenter","User status","Material","Location"];
+// Columns are matched by their header name (so the order can change and the old layout with an extra
+// "MaintActivType" column still works). Each field lists the normalized header names that map to it.
+const CANON = {
+  type:["ordertype","type"], activ:["maintactivtype"], date:["basicfindate"], time:["earliestfinish","earlfin"],
+  prio:["priority","prioritytext"], cust:["customer"], pers:["personnelno","persno"], activity:["activity","act"],
+  serial:["serialnumber"], order:["order"], desc:["description"], wc:["operworkcenter","opworkctr","workcenter"],
+  status:["userstatus"], material:["material"], location:["location"]
+};
+const normHdr = s => String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+function headerIdx(cells){ const idx={}; cells.forEach((cell,k)=>{ const n=normHdr(cell); for(const f in CANON){ if(idx[f]===undefined && CANON[f].includes(n)) idx[f]=k; } }); return idx; }
+// No header row: pick columns by count — 15+ is the old layout (with MaintActivType), otherwise the new one.
+function posIdx(n){ return n>=15
+  ? {type:0,activ:1,date:2,time:3,prio:4,cust:5,pers:6,activity:7,serial:8,order:9,desc:10,wc:11,status:12,material:13,location:14}
+  : {type:0,date:1,time:2,prio:3,cust:4,pers:5,activity:6,serial:7,order:8,desc:9,wc:10,status:11,material:12,location:13}; }
 
 // ---------- storage ----------
 const store = {
@@ -1152,27 +1167,32 @@ function parseDispatch(text){
   return out;
 }
 function parseCalls(text){
-  const calls=[], errors=[], warnings=[]; let badDates=0;
+  const calls=[], errors=[], warnings=[]; let badDates=0; let idx=null;
   text.split(/\r?\n/).forEach((line,i)=>{
     if(!line.trim()) return;
     const c=line.split("\t").map(x=>x.trim());
-    if(c.some(x=>/^order type$/i.test(x)) || (c.some(x=>/^description$/i.test(x)) && c.some(x=>/^priority$/i.test(x)))){
-      const norm=s=>s.toLowerCase().replace(/[^a-z0-9]/g,"");
-      const wrong=COLS.map((name,k)=>norm(c[k]||"")===norm(name)?null:`column ${k+1} should be "${name}"${c[k]?` but is "${c[k]}"`:""}`).filter(Boolean);
-      if(wrong.length) warnings.push("Header doesn't match: "+wrong.slice(0,3).join("; ")+(wrong.length>3?`; and ${wrong.length-3} more`:"")+".");
+    // Header row: map every field to its column by name (handles the new layout, the old one, and reordering).
+    if(c.some(x=>/^order type$/i.test(x)) || (c.some(x=>/^description$/i.test(x)) && c.some(x=>/^priority( text)?$/i.test(x)))){
+      idx=headerIdx(c);
+      const miss=[]; if(idx.order===undefined) miss.push('"Order"'); if(idx.desc===undefined) miss.push('"Description"');
+      if(idx.cust===undefined && idx.location===undefined) miss.push('"Customer" or "Location"');
+      if(miss.length) warnings.push("These columns are missing from the header: "+miss.join(", ")+". Copy the whole report including those columns.");
       return;
     }
-    if(c.length<11){errors.push(i+1); return;}
-    if(c[2] && !parseDue(c[2],c[3])) badDates++;
-    const cust=cleanNum(c[5]), loc=cleanNum(c[14]);
-    const pr=parseInt(c[4])||9;
+    if(c.length<8){errors.push(i+1); return;}
+    if(!idx) idx=posIdx(c.length);                 // no header pasted: detect layout by column count
+    const g=f=> idx[f]!==undefined ? (c[idx[f]]||"") : "";
+    const dval=g("date"), tval=g("time");
+    if(dval && !parseDue(dval,tval)) badDates++;
+    const cust=cleanNum(g("cust")), loc=cleanNum(g("location"));
+    const pr=parseInt(g("prio"))||9;
     calls.push({
-      type:c[0], activ:c[1], date:c[2], time:c[3], due:parseDue(c[2],c[3]),
-      prioLabel:c[4]||"—", prio:pr, store:cust||loc, location:loc,
-      serial:c[8], order:c[9], desc:c[10], wc:c[11], status:c[12]||"—", material:c[13]
+      type:g("type"), activ:g("activ"), date:dval, time:tval, due:parseDue(dval,tval),
+      prioLabel:g("prio")||"—", prio:pr, store:cust||loc, location:loc,
+      serial:g("serial"), order:g("order"), desc:g("desc"), wc:g("wc"), status:g("status")||"—", material:g("material")
     });
   });
-  if(badDates) warnings.push(`${badDates} call${badDates>1?"s have":" has"} a due date the planner can't read. Column 3 should be "Basic fin. date" (like 9/20/2026).`);
+  if(badDates) warnings.push(`${badDates} call${badDates>1?"s have":" has"} a due date the planner can't read ("Basic fin. date", like 9/20/2026).`);
   return {calls, errors, warnings};
 }
 
